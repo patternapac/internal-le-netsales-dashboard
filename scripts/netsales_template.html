@@ -90,6 +90,8 @@
   .wrap{max-width:1080px;margin:0 auto;}
 
   header.top{margin-bottom:18px;}
+  .cur-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:5px;}
+  .rate-note{font-size:.72rem;color:var(--text-muted);}
   .top-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;}
   .top-left{min-width:0;}
   header.top .eyebrow{
@@ -319,9 +321,12 @@
         <p class="subtitle">仅供Pattern内部使用,请勿对外分享。数据每天北京时间10:30、18:00自动更新,统计截至前一天。</p>
         <span class="demo-badge" id="syncBadge">同步中…</span>
       </div>
-      <div class="seg" id="currencySeg" role="group" aria-label="Currency">
-        <button data-c="CNY" aria-pressed="true">CNY ¥</button>
-        <button data-c="USD" aria-pressed="false">USD $</button>
+      <div class="cur-wrap">
+        <div class="seg" id="currencySeg" role="group" aria-label="Currency">
+          <button data-c="CNY" aria-pressed="true">CNY ¥</button>
+          <button data-c="USD" aria-pressed="false">USD $</button>
+        </div>
+        <div class="rate-note" id="rateNote"></div>
       </div>
     </div>
   </header>
@@ -449,7 +454,7 @@
   "use strict";
 
   var MONTH_ABBR = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  var USD_RATE = 7.2; // fixed CNY-per-USD rate (placeholder until a live rate is wired in)
+  var USD_RATE = 6.75; // fixed CNY-per-USD rate used for all USD figures
 
   var GROUPS = [
     {key:"tmall", label:"Tmall", color:"var(--g-tmall)"},
@@ -1341,6 +1346,7 @@
     renderChartSection();
   });
 
+  document.getElementById("rateNote").textContent = "USD 按 1 USD = " + USD_RATE.toFixed(2) + " CNY 折算";
   document.getElementById("currencySeg").addEventListener("click", function(evt){
     var btn = evt.target.closest("button");
     if (!btn) return;
