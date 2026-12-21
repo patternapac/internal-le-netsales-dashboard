@@ -106,6 +106,7 @@ def parse_netsales_records(ws):
             row_for_channel[label] = r
 
     date_cols = []
+    seen_dates = set()
     c = FIRST_DATE_COL
     empty_run = 0
     max_col = ws.max_column
@@ -113,7 +114,13 @@ def parse_netsales_records(ws):
         v = ws.cell(row=NETSALES_DATE_ROW, column=c).value
         iso = cell_to_iso_date(v)
         if iso is not None:
-            date_cols.append((c, iso))
+            if iso in seen_dates:
+                # same date twice (e.g. a copy-pasted block whose dates were not updated):
+                # keep the first column, ignore the repeat, and say so in the log
+                print(f"[netsales] WARNING: date {iso} appears again in column {c}; ignoring that column")
+            else:
+                seen_dates.add(iso)
+                date_cols.append((c, iso))
             empty_run = 0
         elif v is None:
             empty_run += 1
@@ -134,6 +141,8 @@ def parse_netsales_records(ws):
             records.append(rec)
 
     records.sort(key=lambda r: r["date"])
+    print(f"[netsales] {len(records)} day-records with data, {len(date_cols)} date columns "
+          f"({date_cols[0][1] if date_cols else '-'} ~ {date_cols[-1][1] if date_cols else '-'})")
     return records
 
 
@@ -160,22 +169,48 @@ def parse_period(val):
 def parse_month_blocks(ws):
     """Scan 【无需填写】当月目标及进度 for every repeating 统计月份 block.
     This sheet is hand-extended by Haley's team one block per month, so we
-    must not hardcode how many blocks exist -- discover them all."""
+    must not hardcode how many blocks exist -- discover them all.
+
+    Layout-tolerant (the sheet was restructured in Dec 2026):
+      * the period cell is the first non-empty cell to the right of the
+        统计月份 label (old layout: col D, new layout: col C);
+      * the 当月净销售目标 column is found by its header text in the row
+        that starts with 渠道 (old layout: col C, new layout: col B)."""
     blocks = []
     for r in range(1, ws.max_row + 1):
         if ws.cell(row=r, column=1).value == "统计月份":
-            period_val = ws.cell(row=r, column=4).value
+            period_val = None
+            for pc in range(2, 9):
+                v = ws.cell(row=r, column=pc).value
+                if v not in (None, ""):
+                    period_val = v
+                    break
             start, end, label = parse_period(period_val)
+            header_row, target_col = None, None
+            for hr in range(r + 1, min(r + 6, ws.max_row + 1)):
+                if ws.cell(row=hr, column=1).value == "渠道":
+                    header_row = hr
+                    for hc in range(2, ws.max_column + 1):
+                        hv = ws.cell(row=hr, column=hc).value
+                        if isinstance(hv, str) and "净销售目标" in hv:
+                            target_col = hc
+                            break
+                    break
+            if header_row is None:
+                header_row = r + 2
+            if target_col is None:
+                target_col = 3  # old default
             channel_rows = {}
             # scan down until the 合计 row (don't assume exactly 10 channel
             # rows -- ops may add/insert rows, e.g. a new channel)
-            for cr in range(r + 3, min(r + 40, ws.max_row + 1)):
+            for cr in range(header_row + 1, min(header_row + 40, ws.max_row + 1)):
                 label_cn = ws.cell(row=cr, column=1).value
                 if label_cn == "合计" or label_cn == "统计月份":
                     break
                 if label_cn in CHANNEL_MAP:
                     channel_rows[CHANNEL_MAP[label_cn]] = cr
-            blocks.append({"start": start, "end": end, "label": label, "channel_rows": channel_rows})
+            blocks.append({"start": start, "end": end, "label": label,
+                           "channel_rows": channel_rows, "target_col": target_col})
     return blocks
 
 
@@ -273,7 +308,10 @@ def parse_byday_net_targets(ws):
             print(f"[by-day]   {ym[0]}-{ym[1]:02d} 汇总 non-zero: {nz or 'none'}")
     net = next((x for x in sections if "净销售" in x["title"]), None)
     if net is None:
-        print("[by-day] WARNING: no block with '净销售' in its title was found")
+        if ws is not None:
+            print("[by-day] WARNING: no block with '净销售' in its title was found")
+        else:
+            print("[by-day] no 渠道目标by day拆解 sheet in this workbook - using the 当月目标及进度 sheet only")
         return {}
     return net["channels"]
 
@@ -305,16 +343,16 @@ def build_targets(ws_target, ws_byday=None):
         for k, r in b["channel_rows"].items():
             d = byday.get(k, {"days": {}, "sums": {}})
             summary_v = sum(d["sums"].get(ym, 0) for ym in months)
-            sheet_v = to_num(ws_target.cell(row=r, column=3).value) or 0
+            sheet_v = to_num(ws_target.cell(row=r, column=b["target_col"]).value) or 0
             days_v = sum(v for dd, v in d["days"].items() if s_iso <= dd <= e_iso)
             if summary_v:
                 chosen, src = summary_v, "汇总列"
             elif sheet_v:
-                chosen, src = sheet_v, "当月目标表C列"
+                chosen, src = sheet_v, "当月目标表净销售目标列"
             else:
                 chosen, src = days_v, "按天格子"
             targets[k] = chosen
-            for name, val in (("汇总列", summary_v), ("当月目标表C列", sheet_v), ("按天格子", days_v)):
+            for name, val in (("汇总列", summary_v), ("当月目标表净销售目标列", sheet_v), ("按天格子", days_v)):
                 if val and name != src and abs(val - chosen) > 1:
                     notes.append(f"{k}: {name}={val:,.0f} differs from chosen {src}={chosen:,.0f}")
         blocks.append({"label": b["label"], "start": s_iso, "end": e_iso, "targets": targets})
